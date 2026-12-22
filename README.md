@@ -29,6 +29,8 @@ Other Logitech LIGHTSPEED / HID++ devices that report a battery percentage (HID+
 3. Run `SuperLightBatteryInstaller.exe`.
 4. Click **Install**. The tray icon appears, and the app starts automatically at every logon from then on.
 
+To update, run the installer from the new release and click **Reinstall**. Your settings are kept.
+
 No admin rights are required. Files go to `%LOCALAPPDATA%\SuperLightBattery` and a `SuperLightBattery` shortcut is added to the current user's Startup folder.
 
 Windows 11 puts new tray icons in the hidden area behind the **^** arrow. To keep the battery always visible, drag it onto the taskbar, or switch it on under **Settings → Personalization → Taskbar → Other system tray icons**.
@@ -68,7 +70,7 @@ SuperLightBattery only reads; it never changes device settings.
 
 ## How light is it?
 
-The tray keeps the receiver's HID++ channel open and sleeps until a device reports something by itself: a battery change, charging starting or stopping, the mouse waking up or going to sleep, or a device being plugged in. Between those moments it does nothing at all. There are no timers and no polling.
+The tray keeps the receiver's HID++ channel open and sleeps until a device reports something by itself: a battery change, charging starting or stopping, the mouse waking up or going to sleep, or a device being plugged in. Between those moments it does nothing at all. There are no repeating timers and no polling.
 
 On a Windows 11 test machine it shows about 1–2 MB in Task Manager's Memory column, runs on a single thread, and used 0.05 seconds of CPU time in its first ten minutes. It loads only core Windows DLLs.
 
@@ -81,7 +83,7 @@ On a Windows 11 test machine it shows about 1–2 MB in Task Manager's Memory co
 
 ## Uninstall
 
-Run the installer again and click **Uninstall**, or:
+Run the installer again (a copy is in `%LOCALAPPDATA%\SuperLightBattery`) and click **Uninstall**, or:
 
 ```powershell
 SuperLightBatteryInstaller.exe --uninstall

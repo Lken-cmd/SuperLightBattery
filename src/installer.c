@@ -42,6 +42,9 @@ typedef struct InstallerWindow {
     WCHAR installDir[MAX_PATH];
 } InstallerWindow;
 
+/* Set when the installed copy uninstalls itself: a running program cannot delete its own file. */
+static BOOL g_deleteSelfOnExit = FALSE;
+
 static int Scale(int value, UINT dpi)
 {
     return MulDiv(value, (int)dpi, 96);
@@ -91,6 +94,31 @@ static BOOL GetInstallDirectory(WCHAR *dir, size_t dirChars)
 static BOOL SamePathNoCase(const WCHAR *a, const WCHAR *b)
 {
     return CompareStringOrdinal(a, -1, b, -1, TRUE) == CSTR_EQUAL;
+}
+
+static BOOL FileExists(const WCHAR *path)
+{
+    return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+static BOOL IsRunningModule(const WCHAR *path)
+{
+    WCHAR modulePath[MAX_PATH];
+    DWORD len = GetModuleFileNameW(NULL, modulePath, ARRAYSIZE(modulePath));
+
+    return len > 0 && len < ARRAYSIZE(modulePath) && SamePathNoCase(modulePath, path);
+}
+
+static BOOL DeleteInstalledFile(const WCHAR *path)
+{
+    DWORD error;
+
+    if (DeleteFileW(path)) {
+        return TRUE;
+    }
+
+    error = GetLastError();
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
 }
 
 static BOOL CopyIfNeeded(const WCHAR *source, const WCHAR *destination)
@@ -197,7 +225,7 @@ static BOOL StartupShortcutExists(void)
     WCHAR shortcutPath[MAX_PATH];
 
     return GetStartupShortcutPath(shortcutPath, ARRAYSIZE(shortcutPath)) &&
-        GetFileAttributesW(shortcutPath) != INVALID_FILE_ATTRIBUTES;
+        FileExists(shortcutPath);
 }
 
 static void DeleteRunKey(void)
@@ -220,6 +248,7 @@ static void DeleteStartupApprovalValue(const WCHAR *keyPath, const WCHAR *valueN
     }
 }
 
+/* TRUE while anything is left to uninstall, so a partly failed uninstall can be repeated. */
 static BOOL IsInstalled(void)
 {
     WCHAR installDir[MAX_PATH];
@@ -234,13 +263,10 @@ static BOOL IsInstalled(void)
         return FALSE;
     }
 
-    if (GetFileAttributesW(destApp) == INVALID_FILE_ATTRIBUTES ||
-        GetFileAttributesW(destLauncher) == INVALID_FILE_ATTRIBUTES ||
-        GetFileAttributesW(destInstaller) == INVALID_FILE_ATTRIBUTES) {
-        return FALSE;
-    }
-
-    return StartupShortcutExists();
+    return FileExists(destApp) ||
+        FileExists(destLauncher) ||
+        (FileExists(destInstaller) && !IsRunningModule(destInstaller)) ||
+        StartupShortcutExists();
 }
 
 static BOOL LaunchTrayFromDirectory(const WCHAR *dir)
@@ -292,6 +318,7 @@ static BOOL DoInstall(WCHAR *errorMessage, size_t errorMessageChars, BOOL *trayS
     WCHAR destApp[MAX_PATH];
     WCHAR destLauncher[MAX_PATH];
     WCHAR destInstaller[MAX_PATH];
+    DWORD sourceInstallerLen = GetModuleFileNameW(NULL, sourceInstaller, ARRAYSIZE(sourceInstaller));
 
     if (errorMessage && errorMessageChars > 0) {
         errorMessage[0] = L'\0';
@@ -300,11 +327,11 @@ static BOOL DoInstall(WCHAR *errorMessage, size_t errorMessageChars, BOOL *trayS
         *trayStarted = FALSE;
     }
 
-    if (!GetModuleDirectory(sourceDir, ARRAYSIZE(sourceDir)) ||
+    if (sourceInstallerLen == 0 || sourceInstallerLen >= ARRAYSIZE(sourceInstaller) ||
+        !GetModuleDirectory(sourceDir, ARRAYSIZE(sourceDir)) ||
         !GetInstallDirectory(installDir, ARRAYSIZE(installDir)) ||
         FAILED(StringCchPrintfW(sourceApp, ARRAYSIZE(sourceApp), L"%s\\%s", sourceDir, APP_EXE)) ||
         FAILED(StringCchPrintfW(sourceLauncher, ARRAYSIZE(sourceLauncher), L"%s\\%s", sourceDir, LAUNCHER_EXE)) ||
-        FAILED(StringCchPrintfW(sourceInstaller, ARRAYSIZE(sourceInstaller), L"%s\\%s", sourceDir, INSTALLER_EXE)) ||
         FAILED(StringCchPrintfW(destApp, ARRAYSIZE(destApp), L"%s\\%s", installDir, APP_EXE)) ||
         FAILED(StringCchPrintfW(destLauncher, ARRAYSIZE(destLauncher), L"%s\\%s", installDir, LAUNCHER_EXE)) ||
         FAILED(StringCchPrintfW(destInstaller, ARRAYSIZE(destInstaller), L"%s\\%s", installDir, INSTALLER_EXE))) {
@@ -314,13 +341,13 @@ static BOOL DoInstall(WCHAR *errorMessage, size_t errorMessageChars, BOOL *trayS
         return FALSE;
     }
 
-    if (GetFileAttributesW(sourceApp) == INVALID_FILE_ATTRIBUTES) {
+    if (!FileExists(sourceApp)) {
         if (errorMessage) {
             (void)StringCchCopyW(errorMessage, errorMessageChars, L"SuperLightBattery.exe must sit next to the installer.");
         }
         return FALSE;
     }
-    if (GetFileAttributesW(sourceLauncher) == INVALID_FILE_ATTRIBUTES) {
+    if (!FileExists(sourceLauncher)) {
         if (errorMessage) {
             (void)StringCchCopyW(errorMessage, errorMessageChars, L"SuperLightBatteryLauncher.exe must sit next to the installer.");
         }
@@ -344,6 +371,7 @@ static BOOL DoInstall(WCHAR *errorMessage, size_t errorMessageChars, BOOL *trayS
         }
         return FALSE;
     }
+    g_deleteSelfOnExit = FALSE;
 
     DeleteRunKey();
     DeleteStartupApprovalValue(STARTUP_APPROVED_RUN_KEY_PATH, APP_NAME);
@@ -371,6 +399,8 @@ static BOOL DoUninstall(WCHAR *errorMessage, size_t errorMessageChars)
     WCHAR destApp[MAX_PATH];
     WCHAR destLauncher[MAX_PATH];
     WCHAR destInstaller[MAX_PATH];
+    BOOL runningInstalledCopy;
+    BOOL removed;
 
     if (errorMessage && errorMessageChars > 0) {
         errorMessage[0] = L'\0';
@@ -394,18 +424,57 @@ static BOOL DoUninstall(WCHAR *errorMessage, size_t errorMessageChars)
         return FALSE;
     }
 
-    if (!DeleteFileW(destApp) && GetLastError() != ERROR_FILE_NOT_FOUND) {
-        (void)MoveFileExW(destApp, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
+    runningInstalledCopy = IsRunningModule(destInstaller);
+    removed = DeleteInstalledFile(destApp);
+    removed = DeleteInstalledFile(destLauncher) && removed;
+    removed = (runningInstalledCopy || DeleteInstalledFile(destInstaller)) && removed;
+    if (!removed) {
+        if (errorMessage) {
+            (void)StringCchCopyW(errorMessage, errorMessageChars, L"Some files could not be removed. Close SuperLightBattery and try again.");
+        }
+        return FALSE;
     }
-    if (!DeleteFileW(destLauncher) && GetLastError() != ERROR_FILE_NOT_FOUND) {
-        (void)MoveFileExW(destLauncher, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
-    }
-    if (!DeleteFileW(destInstaller) && GetLastError() != ERROR_FILE_NOT_FOUND) {
-        (void)MoveFileExW(destInstaller, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
-    }
-    (void)RemoveDirectoryW(installDir);
 
+    g_deleteSelfOnExit = runningInstalledCopy;
+    (void)RemoveDirectoryW(installDir);
     return TRUE;
+}
+
+/* Leaves a hidden command prompt behind that retries for up to 30 seconds, until this process has exited. */
+static void DeleteSelfAfterExit(void)
+{
+    WCHAR installDir[MAX_PATH];
+    WCHAR systemDir[MAX_PATH];
+    WCHAR cmdPath[MAX_PATH];
+    WCHAR command[MAX_PATH * 4];
+    STARTUPINFOW startup;
+    PROCESS_INFORMATION process;
+    UINT len = GetSystemDirectoryW(systemDir, ARRAYSIZE(systemDir));
+
+    if (len == 0 || len >= ARRAYSIZE(systemDir) ||
+        !GetInstallDirectory(installDir, ARRAYSIZE(installDir)) ||
+        FAILED(StringCchPrintfW(cmdPath, ARRAYSIZE(cmdPath), L"%s\\cmd.exe", systemDir)) ||
+        FAILED(StringCchPrintfW(
+            command,
+            ARRAYSIZE(command),
+            L"cmd.exe /d /s /c \"for /l %%i in (1,1,30) do @("
+            L"del /f /q \"%s\\%s\" >nul 2>&1 & "
+            L"if exist \"%s\\%s\" (timeout /t 1 /nobreak >nul) else (rmdir \"%s\" & exit))\"",
+            installDir,
+            INSTALLER_EXE,
+            installDir,
+            INSTALLER_EXE,
+            installDir))) {
+        return;
+    }
+
+    ZeroMemory(&startup, sizeof(startup));
+    startup.cb = sizeof(startup);
+    /* The system directory as working directory keeps the install directory free to be removed. */
+    if (CreateProcessW(cmdPath, command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, systemDir, &startup, &process)) {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
 }
 
 static int CliInstall(void)
@@ -536,7 +605,8 @@ static void RefreshButtons(InstallerWindow *win)
 {
     BOOL installed = IsInstalled();
 
-    EnableWindow(win->installBtn, !installed);
+    SetWindowTextW(win->installBtn, installed ? L"Reinstall" : L"Install");
+    EnableWindow(win->installBtn, TRUE);
     EnableWindow(win->uninstallBtn, installed);
 }
 
@@ -577,7 +647,9 @@ static void HandleUninstall(InstallerWindow *win)
     UpdateWindow(win->statusLabel);
 
     if (DoUninstall(error, ARRAYSIZE(error))) {
-        SetStatus(win, L"Uninstalled. The startup entry and installed files were removed.");
+        SetStatus(win, g_deleteSelfOnExit
+            ? L"Uninstalled. This installer is removed when you close it."
+            : L"Uninstalled. The startup entry and installed files were removed.");
     } else {
         SetStatus(win, error[0] ? error : L"Uninstall failed.");
     }
@@ -824,6 +896,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previousInstance, PWSTR comman
     } else {
         MessageBoxW(NULL, L"Unknown installer option.", APP_NAME, MB_OK | MB_ICONERROR);
         result = 2;
+    }
+
+    if (g_deleteSelfOnExit) {
+        DeleteSelfAfterExit();
     }
 
     LocalFree(argv);

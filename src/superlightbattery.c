@@ -40,6 +40,9 @@
 #define HIDPP_FEATURE_ADJUSTABLE_DPI 0x2201
 #define HIDPP_FEATURE_ONBOARD_PROFILES 0x8100
 
+#define BATTERY_STATUS_DISCHARGING 0
+#define BATTERY_STATUS_FULL 3
+
 #define DEVICE_NAME_MAX 64
 #define PRODUCT_NAME_MAX 64
 #define MAX_HID_PATH_CHARS 512
@@ -51,6 +54,7 @@
 #define TRAY_UID 1
 #define TRAY_RESCAN_TIMER 1
 #define TRAY_RESCAN_DELAY_MS 5000
+#define TRAY_RESCAN_COOLDOWN_MS 60000
 #define TRAY_MENU_COLOR_TOGGLE 1001
 #define TRAY_MENU_REFRESH 1002
 #define TRAY_MENU_EXIT 1003
@@ -393,10 +397,20 @@ static void ClosePort(HidppPort *port)
 
 static void CloseDeadPorts(void)
 {
+    static ULONGLONG nextRescan = 0;
+    BOOL closed = FALSE;
+
     for (int i = 0; i < MAX_PORTS; ++i) {
         if (g_ports[i].used && g_ports[i].dead) {
             ClosePort(&g_ports[i]);
+            closed = TRUE;
         }
+    }
+
+    /* A failed read does not prove the device left, so look once more; the cooldown keeps a broken device from causing polling. */
+    if (closed && GetTickCount64() >= nextRescan) {
+        nextRescan = GetTickCount64() + TRAY_RESCAN_COOLDOWN_MS;
+        SetTimer(g_trayWindow, TRAY_RESCAN_TIMER, TRAY_RESCAN_DELAY_MS, NULL);
     }
 }
 
@@ -492,14 +506,26 @@ static const WCHAR *BatteryStateText(USHORT featureId, BYTE status, BOOL *chargi
 /* Status replies and battery events share one layout: percentage in byte 4, charging state in byte 6. */
 static void ApplyBattery(Device *device, USHORT featureId, const BYTE *report)
 {
-    if (report[4] > 100) {
+    int percent = report[4];
+    BYTE status = report[6];
+
+    if (percent > 100) {
         return;
     }
 
-    device->percent = report[4];
-    device->state = BatteryStateText(featureId, report[6], &device->charging);
-    device->batteryKnown = TRUE;
+    device->state = BatteryStateText(featureId, status, &device->charging);
     g_trayDirty = TRUE;
+    if (featureId == HIDPP_FEATURE_BATTERY_STATUS) {
+        if (status == BATTERY_STATUS_FULL) {
+            percent = 100;
+        } else if (status != BATTERY_STATUS_DISCHARGING && percent == 0) {
+            /* Outside discharging, Battery Status reports 0 for "unknown". */
+            return;
+        }
+    }
+
+    device->percent = percent;
+    device->batteryKnown = TRUE;
 }
 
 static void LinkDevice(Device *device, HidppPort *port, BYTE index)
@@ -1466,7 +1492,8 @@ static void UpdateTray(HWND hwnd)
     NOTIFYICONDATAW tray;
     const Device *device = IconDevice();
     int size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(hwnd));
-    HICON icon = CreateBatteryTrayIcon(size, device ? device->percent : -1, device && device->charging, TaskbarUsesLightTheme());
+    BOOL charging = device && device->online && device->charging;
+    HICON icon = CreateBatteryTrayIcon(size, device ? device->percent : -1, charging, TaskbarUsesLightTheme());
 
     InitTrayData(&tray, hwnd);
     /* Without a new icon the shell keeps showing the previous one. */
@@ -1538,13 +1565,14 @@ static void ShowTrayMenu(HWND hwnd, POINT anchor)
     /* The mouse is awake when it right-clicks; anything slower than this keeps its last values. */
     g_replyTimeoutMs = HIDPP_MENU_TIMEOUT_MS;
     for (int i = 0; i < MAX_DEVICES; ++i) {
-        if (g_devices[i].used && g_devices[i].online) {
-            if (ReadBattery(&g_devices[i]) == HIDPP_OK) {
-                ReadDeviceDetails(&g_devices[i]);
-            } else {
-                g_devices[i].dpi.found = FALSE;
-                g_devices[i].profile.found = FALSE;
-            }
+        if (!g_devices[i].used) {
+            continue;
+        }
+        if (g_devices[i].online && ReadBattery(&g_devices[i]) == HIDPP_OK) {
+            ReadDeviceDetails(&g_devices[i]);
+        } else {
+            g_devices[i].dpi.found = FALSE;
+            g_devices[i].profile.found = FALSE;
         }
     }
     g_replyTimeoutMs = HIDPP_REPLY_TIMEOUT_MS;
@@ -1583,7 +1611,10 @@ static void ShowTrayMenu(HWND hwnd, POINT anchor)
             AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, line);
         }
 
-        if (device->profile.found) {
+        if (device->profile.found && device->profile.currentDpiIndex < 0) {
+            (void)StringCchPrintfW(line, ARRAY_LEN(line), L"Profile: %d", device->profile.rawIndex);
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, line);
+        } else if (device->profile.found) {
             (void)StringCchPrintfW(
                 line,
                 ARRAY_LEN(line),

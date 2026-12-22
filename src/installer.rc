@@ -6,8 +6,8 @@ IDI_APPICON ICON "..\\assets\\SuperLightBatteryInstaller.ico"
 1 24 "..\\assets\\installer.manifest"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION    1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION    VERSION_MAJOR,VERSION_MINOR,VERSION_PATCH,0
+PRODUCTVERSION VERSION_MAJOR,VERSION_MINOR,VERSION_PATCH,0
 FILEFLAGSMASK  0x3fL
 FILEFLAGS      0x0L
 FILEOS         VOS_NT_WINDOWS32
@@ -20,12 +20,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "SuperLightBattery"
             VALUE "FileDescription",  "SuperLightBattery installer"
-            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "FileVersion",      VERSION_STRING
             VALUE "InternalName",     "SuperLightBatteryInstaller"
             VALUE "LegalCopyright",   "MIT License"
             VALUE "OriginalFilename", "SuperLightBatteryInstaller.exe"
             VALUE "ProductName",      "SuperLightBattery"
-            VALUE "ProductVersion",   "1.0.0.0"
+            VALUE "ProductVersion",   VERSION_STRING
         END
     END
     BLOCK "VarFileInfo"

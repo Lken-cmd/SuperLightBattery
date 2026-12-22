@@ -1,8 +1,14 @@
 param(
-    [switch]$Clean
+    [switch]$Clean,
+    [string]$Version = "0.0.0"
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($Version -notmatch '^v?(\d+)\.(\d+)\.(\d+)(-.+)?$') {
+    throw "Version must look like 1.2.3 or v1.2.3-rc.1, not '$Version'."
+}
+$VersionDefines = "/dVERSION_MAJOR=$($Matches[1]) /dVERSION_MINOR=$($Matches[2]) /dVERSION_PATCH=$($Matches[3])"
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $OutDir = Join-Path $Root "out"
@@ -87,7 +93,7 @@ function New-RcArgs {
         [string]$Source,
         [string]$Output
     )
-    return "/nologo /fo `"$Output`" `"$Source`""
+    return "/nologo $VersionDefines /fo `"$Output`" `"$Source`""
 }
 
 function New-ClArgs {

@@ -165,7 +165,7 @@ The app and installer are statically linked against the MSVC CRT (`/MT`); the sm
 
 ## Releases
 
-Tagged releases (`v*`) trigger a GitHub Actions build on `windows-latest` that zips the binaries plus the README and LICENSE and publishes a GitHub Release.
+Tagged releases (`v*`) trigger a GitHub Actions build on `windows-latest` that zips the binaries plus the README and LICENSE and publishes a GitHub Release. The tag sets the version shown in the file properties, so it must look like `v1.2.3` or `v1.2.3-rc.1`.
 
 ```powershell
 git tag -a vX.Y.Z -m ""

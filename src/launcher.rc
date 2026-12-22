@@ -4,8 +4,8 @@
 IDI_APPICON ICON "..\\assets\\SuperLightBattery.ico"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION    1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION    VERSION_MAJOR,VERSION_MINOR,VERSION_PATCH,0
+PRODUCTVERSION VERSION_MAJOR,VERSION_MINOR,VERSION_PATCH,0
 FILEFLAGSMASK  0x3fL
 FILEFLAGS      0x0L
 FILEOS         VOS_NT_WINDOWS32
@@ -18,12 +18,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "SuperLightBattery"
             VALUE "FileDescription",  "SuperLightBattery startup launcher"
-            VALUE "FileVersion",      "1.0.0.0"
+            VALUE "FileVersion",      VERSION_STRING
             VALUE "InternalName",     "SuperLightBattery"
             VALUE "LegalCopyright",   "MIT License"
             VALUE "OriginalFilename", "SuperLightBatteryLauncher.exe"
             VALUE "ProductName",      "SuperLightBattery"
-            VALUE "ProductVersion",   "1.0.0.0"
+            VALUE "ProductVersion",   VERSION_STRING
         END
     END
     BLOCK "VarFileInfo"
